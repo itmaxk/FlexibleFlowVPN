@@ -1,0 +1,22 @@
+{
+  "name": "Social Media",
+  "description": "Twitter/X, Instagram, Facebook and other social networks",
+  "default_target": "eu",
+  "rules": [
+    {"type": "domain", "value": "twitter.com"},
+    {"type": "domain", "value": "x.com"},
+    {"type": "domain", "value": "instagram.com"},
+    {"type": "domain", "value": "cdninstagram.com"},
+    {"type": "domain", "value": "facebook.com"},
+    {"type": "domain", "value": "fbcdn.net"},
+    {"type": "domain", "value": "linkedin.com"},
+    {"type": "domain", "value": "threads.net"},
+    {"type": "domain", "value": "reddit.com"},
+    {"type": "domain", "value": "discord.com"},
+    {"type": "domain", "value": "discordapp.com"},
+    {"type": "domain", "value": "whatsapp.com"},
+    {"type": "domain", "value": "signal.org"},
+    {"type": "domain", "value": "telegram.org"},
+    {"type": "domain", "value": "t.me"}
+  ]
+}

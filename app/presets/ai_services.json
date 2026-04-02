@@ -1,0 +1,31 @@
+{
+  "name": "AI Services",
+  "description": "ChatGPT, Claude, Gemini and other AI platforms",
+  "default_target": "us",
+  "rules": [
+    {"type": "domain", "value": "openai.com"},
+    {"type": "domain", "value": "chatgpt.com"},
+    {"type": "domain", "value": "claude.ai"},
+    {"type": "domain", "value": "anthropic.com"},
+    {"type": "domain", "value": "gemini.google.com"},
+    {"type": "domain", "value": "perplexity.ai"},
+    {"type": "domain", "value": "copilot.microsoft.com"},
+    {"type": "domain", "value": "midjourney.com"},
+    {"type": "domain", "value": "huggingface.co"},
+    {"type": "domain", "value": "stability.ai"},
+    {"type": "domain", "value": "suno.ai"},
+    {"type": "domain", "value": "replicate.com"},
+    {"type": "domain", "value": "poe.com"},
+    {"type": "domain", "value": "character.ai"},
+    {"type": "domain", "value": "inflection.ai"},
+    {"type": "domain", "value": "cohere.com"},
+    {"type": "domain", "value": "together.ai"},
+    {"type": "domain", "value": "mistral.ai"},
+    {"type": "domain", "value": "groq.com"},
+    {"type": "domain", "value": "you.com"},
+    {"type": "domain", "value": "deepseek.com"},
+    {"type": "domain", "value": "cursor.com"},
+    {"type": "domain", "value": "v0.dev"},
+    {"type": "domain", "value": "bolt.new"}
+  ]
+}

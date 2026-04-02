@@ -1,0 +1,20 @@
+{
+  "name": "Streaming",
+  "description": "Netflix, YouTube, Disney+ and other streaming services",
+  "default_target": "us",
+  "rules": [
+    {"type": "domain", "value": "netflix.com"},
+    {"type": "domain", "value": "nflxvideo.net"},
+    {"type": "domain", "value": "hulu.com"},
+    {"type": "domain", "value": "disneyplus.com"},
+    {"type": "domain", "value": "hbomax.com"},
+    {"type": "domain", "value": "max.com"},
+    {"type": "domain", "value": "peacocktv.com"},
+    {"type": "domain", "value": "paramountplus.com"},
+    {"type": "domain", "value": "crunchyroll.com"},
+    {"type": "domain", "value": "spotify.com"},
+    {"type": "domain", "value": "music.apple.com"},
+    {"type": "domain", "value": "primevideo.com"},
+    {"type": "domain", "value": "twitch.tv"}
+  ]
+}

@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cascade VPN Manager</title>
+<link rel="icon" href="/favicon.ico" sizes="any">
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+<script defer src="/vendor/alpinejs.min.js"></script>
+</head>
+<body x-data="app()" x-init="init()">
+
+<!-- Header -->
+<div class="header">
+  <h1>Cascade VPN</h1>
+  <div class="header-profile-group">
+    <select id="profile-select" x-model="activeProfileId" @change="loadProfile()">
+      <option value="">-- Профиль --</option>
+      <template x-for="p in profiles" :key="p.id">
+        <option :value="p.id" x-text="p.name"></option>
+      </template>
+    </select>
+    <button id="new-profile-btn" class="btn btn-sm btn-outline" @click="openNewProfile()">+ Профиль</button>
+  </div>
+  <div class="spacer"></div>
+  <button class="btn btn-primary" @click="deployAll()" :disabled="!activeProfileId">
+    Переустановить всё
+  </button>
+</div>
+
+<!-- Tabs -->
+<div class="tabs">
+  <div class="tab" :class="tab==='servers'&&'active'" @click="tab='servers'">Серверы</div>
+  <div class="tab" :class="tab==='routing'&&'active'" @click="tab='routing'">Маршрутизация</div>
+  <div class="tab" :class="tab==='stealth'&&'active'" @click="tab='stealth'">Маскировка</div>
+  <div class="tab" :class="tab==='clients'&&'active'" @click="tab='clients'">Клиенты</div>
+  <div class="tab" :class="tab==='deploy'&&'active'" @click="tab='deploy'">Деплой</div>
+  <div class="tab" :class="tab==='monitor'&&'active'" @click="tab='monitor'">Мониторинг</div>
+  <div class="tab" :class="tab==='settings'&&'active'" @click="tab='settings'">Настройки</div>
+</div>
+
+<div class="content">
+
+<!-- ═══ SERVERS ═══ -->
+<div x-show="tab==='servers'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>Серверы</h2>
+    <button class="btn btn-sm btn-primary" @click="showServerForm=true">+ Добавить</button>
+  </div>
+  <div class="card-row">
+    <template x-for="tier in ['ru','eu','us']" :key="tier">
+      <div>
+        <h3 class="mb-2" x-text="tierLabel(tier)"></h3>
+        <template x-for="s in serversByTier(tier)" :key="s.id">
+          <div class="card">
+            <div class="flex items-center gap-2 mb-2">
+              <strong x-text="s.name"></strong>
+              <span class="badge" :class="s.is_healthy===true?'badge-green':s.is_healthy===false?'badge-red':'badge-yellow'"
+                    x-text="s.is_healthy===true?'Online':s.is_healthy===false?'Offline':'N/A'"></span>
+              <span x-show="s.is_primary" class="badge badge-blue">Primary</span>
+            </div>
+            <div class="text-sm text-muted">
+              <div>Host: <span class="mono" x-text="s.host"></span></div>
+              <div x-show="s.domain">Domain: <span class="mono" x-text="s.domain"></span></div>
+              <div>Port: <span x-text="s.xray_port"></span></div>
+              <div>SNI: <span x-text="s.reality_sni"></span></div>
+              <div x-show="s.warp_enabled" class="badge badge-blue mt-2">WARP</div>
+            </div>
+            <div class="btn-group mt-2">
+              <button class="btn btn-sm btn-outline" @click="testSSH(s.id)">Тест SSH</button>
+              <button class="btn btn-sm btn-outline" @click="editServer(s)">Изменить</button>
+              <button class="btn btn-sm btn-danger" @click="deleteServer(s.id)">Удалить</button>
+            </div>
+          </div>
+        </template>
+        <div x-show="serversByTier(tier).length===0" class="card text-muted text-sm">
+          Нет серверов. Добавьте сервер уровня <span x-text="tier.toUpperCase()"></span>.
+        </div>
+      </div>
+    </template>
+  </div>
+</div>
+
+<!-- ═══ ROUTING ═══ -->
+<div x-show="tab==='routing'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>Правила маршрутизации</h2>
+    <button class="btn btn-sm btn-primary" @click="showRuleForm=true">+ Добавить</button>
+    <button class="btn btn-sm btn-danger" @click="clearAllRules()" :disabled="!activeProfileId || rules.length===0">Очистить всё</button>
+  </div>
+  <!-- Presets -->
+  <div class="card mb-4">
+    <h3>Пресеты</h3>
+    <div class="btn-group mt-2">
+      <template x-for="pr in presets" :key="pr.name">
+        <button class="btn btn-sm" :class="isPresetActive(pr.name) ? 'btn-success' : 'btn-outline'"
+                @click="activatePreset(pr.name)" :disabled="isPresetActive(pr.name)"
+                x-text="pr.title + ' (' + pr.rule_count + ')' + (isPresetActive(pr.name) ? ' • активен' : '')"></button>
+      </template>
+    </div>
+  </div>
+  <!-- Rules table -->
+  <div class="card">
+    <table>
+      <thead><tr><th>Имя</th><th>Тип</th><th>Значение</th><th>Цель</th><th>Вкл</th><th></th></tr></thead>
+      <tbody>
+        <template x-for="r in rules" :key="r.id">
+          <tr>
+            <td x-text="r.name"></td>
+            <td><span class="badge badge-blue" x-text="r.rule_type"></span></td>
+            <td class="mono" x-text="r.value"></td>
+            <td><span class="badge" :class="targetBadge(r.target)" x-text="r.target"></span></td>
+            <td>
+              <label class="toggle"><input type="checkbox" :checked="r.enabled" @change="toggleRule(r)"><span class="slider"></span></label>
+            </td>
+            <td><button class="btn btn-sm btn-danger" @click="deleteRule(r.id)">X</button></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<!-- ═══ STEALTH ═══ -->
+<div x-show="tab==='stealth'" x-cloak>
+  <h2 class="mb-4">Настройки маскировки</h2>
+  <div class="card-row">
+    <div class="card">
+      <h3>TLS Fragment</h3>
+      <label class="toggle"><input type="checkbox" x-model="stealth.fragment_enabled" @change="saveStealth()"><span class="slider"></span></label>
+      <div x-show="stealth.fragment_enabled" class="mt-2">
+        <label>Length</label><input x-model="stealth.fragment_length" @change="saveStealth()">
+        <label>Interval</label><input x-model="stealth.fragment_interval" @change="saveStealth()">
+      </div>
+    </div>
+    <div class="card">
+      <h3>MUX</h3>
+      <label class="toggle"><input type="checkbox" x-model="stealth.mux_enabled" @change="saveStealth()"><span class="slider"></span></label>
+      <div x-show="stealth.mux_enabled" class="mt-2">
+        <label>Concurrency</label><input type="number" x-model.number="stealth.mux_concurrency" @change="saveStealth()">
+      </div>
+    </div>
+    <div class="card">
+      <h3>DNS-over-HTTPS</h3>
+      <label class="toggle"><input type="checkbox" x-model="stealth.doh_enabled" @change="saveStealth()"><span class="slider"></span></label>
+      <div x-show="stealth.doh_enabled" class="mt-2">
+        <label>Provider</label><input x-model="stealth.doh_provider" @change="saveStealth()">
+      </div>
+    </div>
+    <div class="card">
+      <h3>Padding</h3>
+      <label class="toggle"><input type="checkbox" x-model="stealth.padding_enabled" @change="saveStealth()"><span class="slider"></span></label>
+    </div>
+    <div class="card">
+      <h3>Камуфляж-сайт</h3>
+      <select x-model="stealth.camouflage_template" @change="saveStealth()">
+        <option value="blog">Блог</option>
+        <option value="business">Визитка</option>
+        <option value="landing">Лендинг</option>
+      </select>
+    </div>
+    <div class="card">
+      <h3>SNI ротация</h3>
+      <textarea rows="3" x-model="stealth.sni_list" @change="saveStealth()" placeholder="google.com,microsoft.com"></textarea>
+    </div>
+  </div>
+</div>
+
+<!-- ═══ CLIENTS ═══ -->
+<div x-show="tab==='clients'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>Клиенты VPN</h2>
+    <button class="btn btn-sm btn-primary" @click="showClientForm=true">+ Добавить</button>
+    <button class="btn btn-sm btn-outline" @click="loadClientConfigs()">Обновить ссылки</button>
+  </div>
+  <template x-for="cc in clientConfigs" :key="cc.client_name">
+    <div class="card">
+      <h3 x-text="cc.client_name"></h3>
+      <label>VLESS-ссылка</label>
+      <div class="copy-text mono" @click="copyText(cc.vless_link)" x-text="cc.vless_link"></div>
+      <div x-show="cc.subscription_url" class="mt-2">
+        <label>Subscription URL</label>
+        <div class="copy-text mono" @click="copyText(location.origin + cc.subscription_url)"
+             x-text="location.origin + cc.subscription_url"></div>
+      </div>
+      <div class="mt-2 flex gap-4 items-center">
+        <div class="qr-container" x-show="cc.qr_code_base64">
+          <img :src="'data:image/png;base64,' + cc.qr_code_base64" width="180" height="180" alt="QR">
+        </div>
+        <div>
+          <button class="btn btn-sm btn-outline" @click="downloadConfig(cc)">Скачать конфиг</button>
+        </div>
+      </div>
+    </div>
+  </template>
+</div>
+
+<!-- ═══ DEPLOY ═══ -->
+<div x-show="tab==='deploy'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>Деплой</h2>
+    <button class="btn btn-primary" @click="deployAll()">Переустановить всё</button>
+    <button class="btn btn-outline" @click="loadDeployStatus()">Обновить статус</button>
+  </div>
+  <div class="card" x-show="deployStatus.deploy">
+    <div class="flex items-center gap-2 mb-2">
+      <span class="badge" :class="deployStatus.deploy?.status==='success'?'badge-green':deployStatus.deploy?.status==='error'?'badge-red':'badge-yellow'"
+            x-text="deployStatus.deploy?.status"></span>
+      <span class="text-sm text-muted" x-text="deployStatus.deploy?.started_at"></span>
+    </div>
+    <template x-for="step in deployStatus.steps||[]" :key="step.id">
+      <div class="step">
+        <div class="step-icon" :class="step.status">
+          <span x-text="step.status==='success'?'V':step.status==='error'?'X':step.status==='running'?'...':'?'"></span>
+        </div>
+        <div>
+          <div x-text="step.step_name"></div>
+          <div class="text-sm text-muted" x-text="step.message" x-show="step.message"></div>
+        </div>
+      </div>
+    </template>
+  </div>
+  <div x-show="!deployStatus.deploy" class="text-muted">Нет данных о деплое.</div>
+</div>
+
+<!-- ═══ MONITOR ═══ -->
+<div x-show="tab==='monitor'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>Мониторинг</h2>
+    <button class="btn btn-sm btn-outline" @click="loadMonitorStats()">Обновить</button>
+  </div>
+  <div class="card-row">
+    <template x-for="(info, sid) in monitorStats" :key="sid">
+      <div class="card">
+        <h3 x-text="info.server || 'Server ' + sid"></h3>
+        <div class="text-sm" x-show="info.system">
+          <div>Uptime: <span x-text="info.system?.uptime"></span></div>
+          <div>CPU: <span x-text="info.system?.cpu_percent"></span>%</div>
+          <div>RAM: <span x-text="info.system?.memory_percent"></span>%</div>
+        </div>
+        <div class="text-sm text-muted mt-2" x-show="info.error" x-text="info.error"></div>
+      </div>
+    </template>
+  </div>
+</div>
+
+<!-- ═══ SETTINGS ═══ -->
+<div x-show="tab==='settings'" x-cloak>
+  <h2 class="mb-4">Настройки</h2>
+  <div class="card-row">
+    <div class="card">
+      <h3>Backup / Restore</h3>
+      <div class="btn-group">
+        <a :href="'/api/backup'" class="btn btn-sm btn-outline" download="vpn_backup.json">Создать бэкап</a>
+        <label class="btn btn-sm btn-outline" style="cursor:pointer">
+          Восстановить
+          <input type="file" accept=".json" style="display:none" @change="restoreBackup($event)">
+        </label>
+      </div>
+    </div>
+    <div class="card">
+      <h3>Управление профилем</h3>
+      <button class="btn btn-sm btn-danger" @click="deleteCurrentProfile()" x-show="activeProfileId">
+        Удалить текущий профиль
+      </button>
+    </div>
+  </div>
+</div>
+
+</div><!-- /content -->
+
+<!-- ═══ MODALS ═══ -->
+
+<!-- New Profile -->
+<div id="new-profile-modal" class="modal-overlay" x-show="showNewProfile" x-cloak @click.self="showNewProfile=false">
+  <div class="modal">
+    <h3>Новый профиль</h3>
+    <label>Название</label><input id="new-profile-name" x-model="newProfile.name" placeholder="Основной" @keydown.enter.prevent="createProfile()">
+    <label>Описание</label><input id="new-profile-description" x-model="newProfile.description" @keydown.enter.prevent="createProfile()">
+    <div class="btn-group mt-2">
+      <button id="new-profile-submit" class="btn btn-primary" @click="createProfile()" :disabled="!newProfile.name.trim()">Создать</button>
+      <button id="new-profile-cancel" class="btn btn-outline" @click="showNewProfile=false">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- New/Edit Server -->
+<div class="modal-overlay" x-show="showServerForm" x-cloak @click.self="showServerForm=false">
+  <div class="modal">
+    <h3 x-text="editingServer?'Изменить сервер':'Добавить сервер'"></h3>
+    <label>Имя</label><input x-model="serverForm.name" placeholder="Server EU-1">
+    <label>Уровень</label>
+    <select x-model="serverForm.tier"><option value="ru">RU</option><option value="eu">EU</option><option value="us">US</option></select>
+    <label>Host (IP)</label><input x-model="serverForm.host" placeholder="1.2.3.4">
+    <label>Домен (опционально)</label><input x-model="serverForm.domain" placeholder="vpn.example.com">
+    <label>SSH порт</label><input type="number" x-model.number="serverForm.ssh_port">
+    <label>SSH пользователь</label><input x-model="serverForm.ssh_user">
+    <label>SSH ключ (путь)</label><input x-model="serverForm.ssh_key_path" placeholder="/root/.ssh/id_rsa">
+    <label>SSH пароль</label><input type="password" x-model="serverForm.ssh_password">
+    <label>Xray порт</label><input type="number" x-model.number="serverForm.xray_port">
+    <label>Reality SNI</label><input x-model="serverForm.reality_sni">
+    <label>Fingerprint</label>
+    <select x-model="serverForm.reality_fp">
+      <option value="chrome">Chrome</option><option value="firefox">Firefox</option>
+      <option value="safari">Safari</option><option value="edge">Edge</option>
+    </select>
+    <div class="flex items-center gap-2 mb-2">
+      <label class="toggle"><input type="checkbox" x-model="serverForm.warp_enabled"><span class="slider"></span></label>
+      <span>WARP</span>
+    </div>
+    <div class="flex items-center gap-2 mb-2">
+      <label class="toggle"><input type="checkbox" x-model="serverForm.is_primary"><span class="slider"></span></label>
+      <span>Primary</span>
+    </div>
+    <div class="btn-group mt-2">
+      <button class="btn btn-primary" @click="saveServer()" x-text="editingServer?'Сохранить':'Добавить'"></button>
+      <button class="btn btn-outline" @click="showServerForm=false;editingServer=null">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Rule -->
+<div class="modal-overlay" x-show="showRuleForm" x-cloak @click.self="showRuleForm=false">
+  <div class="modal">
+    <h3>Новое правило</h3>
+    <label>Имя</label><input x-model="ruleForm.name" placeholder="Block ads">
+    <label>Тип</label>
+    <select x-model="ruleForm.rule_type">
+      <option value="domain">Domain</option><option value="geoip">GeoIP</option>
+      <option value="geosite">GeoSite</option><option value="ip_cidr">IP CIDR</option>
+    </select>
+    <label>Значение</label><input x-model="ruleForm.value" placeholder="example.com">
+    <label>Цель</label>
+    <select x-model="ruleForm.target">
+      <option value="direct">Direct (RU)</option><option value="eu">EU</option>
+      <option value="us">US</option><option value="block">Block</option>
+    </select>
+    <label>Приоритет</label><input type="number" x-model.number="ruleForm.priority">
+    <div class="btn-group mt-2">
+      <button class="btn btn-primary" @click="createRule()">Добавить</button>
+      <button class="btn btn-outline" @click="showRuleForm=false">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- New Client -->
+<div class="modal-overlay" x-show="showClientForm" x-cloak @click.self="showClientForm=false">
+  <div class="modal">
+    <h3>Новый клиент</h3>
+    <label>Имя</label><input x-model="newClientName" placeholder="Телефон Иван">
+    <div class="btn-group mt-2">
+      <button class="btn btn-primary" @click="createClient()">Добавить</button>
+      <button class="btn btn-outline" @click="showClientForm=false">Отмена</button>
+    </div>
+  </div>
+</div>
+
+<!-- Alert -->
+<div class="modal-overlay" x-show="alertMsg" x-cloak @click.self="alertMsg=''">
+  <div class="modal"><p x-text="alertMsg"></p>
+  <button class="btn btn-primary mt-4" @click="alertMsg=''">OK</button></div>
+</div>
+
+</body>
+</html>

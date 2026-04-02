@@ -1,0 +1,23 @@
+{
+  "name": "Dev Tools",
+  "description": "GitHub, npm, PyPI and other developer tools",
+  "default_target": "eu",
+  "rules": [
+    {"type": "domain", "value": "github.com"},
+    {"type": "domain", "value": "githubusercontent.com"},
+    {"type": "domain", "value": "github.io"},
+    {"type": "domain", "value": "npmjs.com"},
+    {"type": "domain", "value": "registry.npmjs.org"},
+    {"type": "domain", "value": "pypi.org"},
+    {"type": "domain", "value": "files.pythonhosted.org"},
+    {"type": "domain", "value": "stackoverflow.com"},
+    {"type": "domain", "value": "docker.com"},
+    {"type": "domain", "value": "docker.io"},
+    {"type": "domain", "value": "hub.docker.com"},
+    {"type": "domain", "value": "gitlab.com"},
+    {"type": "domain", "value": "bitbucket.org"},
+    {"type": "domain", "value": "nuget.org"},
+    {"type": "domain", "value": "rubygems.org"},
+    {"type": "domain", "value": "crates.io"}
+  ]
+}
