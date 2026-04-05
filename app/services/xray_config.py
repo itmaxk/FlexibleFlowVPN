@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import secrets
 
 from app.models.client import StealthSettings
@@ -62,12 +63,15 @@ def _vless_inbound(
     sni: str = "google.com",
     dest_port: int = 8080,
     flow: str = "xtls-rprx-vision",
+    extra_snis: list[str] | None = None,
 ) -> dict:
     """Build a VLESS+Reality inbound block."""
     short_ids = [short_id]
     # Add a few random short IDs for rotation
     for _ in range(3):
         short_ids.append(secrets.token_hex(4))
+
+    server_names = list(dict.fromkeys([sni] + (extra_snis or [])))
 
     return {
         "tag": tag,
@@ -84,7 +88,7 @@ def _vless_inbound(
             "security": "reality",
             "realitySettings": {
                 "dest": f"127.0.0.1:{dest_port}",
-                "serverNames": [sni],
+                "serverNames": server_names,
                 "privateKey": private_key,
                 "shortIds": short_ids,
             },
@@ -116,6 +120,13 @@ def _stats_and_api() -> tuple[dict, dict, dict, dict]:
                    "statsOutboundUplink": True, "statsOutboundDownlink": True},
     }
     return stats, api_section, policy, api_inbound
+
+
+def _parse_sni_list(stealth: StealthSettings | None) -> list[str]:
+    """Return extra SNIs from stealth sni_list (excluding empty entries)."""
+    if not stealth or not stealth.sni_list:
+        return []
+    return [s.strip() for s in stealth.sni_list.split(",") if s.strip()]
 
 
 def _dns_section(stealth: StealthSettings | None) -> dict | None:
@@ -162,6 +173,7 @@ def generate_s1_config(
             private_key=s1_privkey,
             short_id=s1.reality_short_id,
             sni=s1.reality_sni,
+            extra_snis=_parse_sni_list(stealth),
         ),
     ]
 
@@ -426,6 +438,81 @@ def generate_s3_config(
     return config
 
 
+def generate_single_server_config(
+    server: Server,
+    client_uuids: list[str],
+    stealth: StealthSettings | None = None,
+) -> dict:
+    """Generate xray config for a single standalone VPN server."""
+    server_privkey = server.reality_privkey_enc  # caller must decrypt
+
+    inbounds = [
+        _vless_inbound(
+            tag="single-in",
+            port=server.xray_port,
+            client_uuids=client_uuids,
+            private_key=server_privkey,
+            short_id=server.reality_short_id,
+            sni=server.reality_sni,
+        ),
+    ]
+
+    outbounds: list[dict] = [
+        {"tag": "direct", "protocol": "freedom", "settings": {}},
+        {"tag": "block", "protocol": "blackhole",
+         "settings": {"response": {"type": "http"}}},
+    ]
+
+    routing_rules: list[dict] = []
+    if server.warp_enabled:
+        outbounds.insert(0, {
+            "tag": "warp-socks",
+            "protocol": "socks",
+            "settings": {
+                "servers": [{"address": "127.0.0.1", "port": 40000}],
+            },
+        })
+        routing_rules.append({
+            "type": "field",
+            "inboundTag": ["single-in"],
+            "outboundTag": "warp-socks",
+        })
+    else:
+        routing_rules.append({
+            "type": "field",
+            "inboundTag": ["single-in"],
+            "outboundTag": "direct",
+        })
+
+    stats, api_section, policy, api_inbound = _stats_and_api()
+    inbounds.append(api_inbound)
+    outbounds.append({"tag": "api", "protocol": "freedom", "settings": {}})
+    routing_rules.insert(0, {
+        "type": "field",
+        "inboundTag": ["api-in"],
+        "outboundTag": "api",
+    })
+
+    config: dict = {
+        "log": {"loglevel": "warning"},
+        "stats": stats,
+        "api": api_section,
+        "policy": policy,
+        "inbounds": inbounds,
+        "outbounds": outbounds,
+        "routing": {
+            "domainStrategy": "AsIs",
+            "rules": routing_rules,
+        },
+    }
+
+    dns = _dns_section(stealth)
+    if dns:
+        config["dns"] = dns
+
+    return config
+
+
 def generate_client_config(
     s1: Server,
     client_uuid: str,
@@ -448,7 +535,10 @@ def generate_client_config(
             },
         })
 
-    # Main proxy outbound
+    # Main proxy outbound — pick random SNI if rotation list is set
+    _sni_pool = _parse_sni_list(stealth)
+    _sni = random.choice(_sni_pool) if _sni_pool else s1.reality_sni
+
     proxy = _vless_outbound(
         tag="proxy",
         address=s1.domain or s1.host,
@@ -456,7 +546,7 @@ def generate_client_config(
         uuid=client_uuid,
         pubkey=s1.reality_pubkey,
         short_id=s1.reality_short_id,
-        sni=s1.reality_sni,
+        sni=_sni,
         fp=s1.reality_fp,
     )
 

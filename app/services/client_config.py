@@ -36,6 +36,7 @@ def build_client_config(
     sub_url = f"{base_url}/api/sub/{client.sub_token}" if client.sub_token else ""
 
     return ClientConfig(
+        client_id=client.id,
         client_name=client.name,
         vless_link=vless_link,
         subscription_url=sub_url,

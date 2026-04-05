@@ -19,6 +19,7 @@ class ServerCreate(BaseModel):
     tier: ServerTier
     host: str
     domain: str = ""
+    payment_url: str = ""
     ssh_port: int = 22
     ssh_user: str = "root"
     ssh_key_path: str = ""
@@ -36,6 +37,7 @@ class ServerUpdate(BaseModel):
     name: str | None = None
     host: str | None = None
     domain: str | None = None
+    payment_url: str | None = None
     ssh_port: int | None = None
     ssh_user: str | None = None
     ssh_key_path: str | None = None
@@ -56,6 +58,7 @@ class Server(BaseModel):
     tier: ServerTier
     host: str
     domain: str = ""
+    payment_url: str = ""
     ssh_port: int = 22
     ssh_user: str = "root"
     ssh_key_path: str = ""

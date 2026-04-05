@@ -1,0 +1,8 @@
+{
+  "name": "AdBlock",
+  "description": "Блокировка рекламы и трекеров (EasyList, AdGuard, Peter Lowe) через geosite:category-ads-all",
+  "default_target": "block",
+  "rules": [
+    {"type": "geosite", "value": "category-ads-all"}
+  ]
+}

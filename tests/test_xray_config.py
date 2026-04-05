@@ -2,11 +2,13 @@
 
 from app.models.client import StealthSettings
 from app.models.server import Server, ServerTier
+from app.services.deployer import _derive_public_key_from_private, _parse_x25519_output
 from app.services.xray_config import (
     generate_client_config,
     generate_s1_config,
     generate_s2_config,
     generate_s3_config,
+    generate_single_server_config,
 )
 
 
@@ -120,3 +122,62 @@ def test_client_config_no_stealth():
     out_tags = [o["tag"] for o in config["outbounds"]]
     assert "fragment" not in out_tags
     assert "proxy" in out_tags
+
+
+def test_single_server_config():
+    server = _make_server("ru", id=1, warp_enabled=False)
+    config = generate_single_server_config(server, ["client-1", "client-2"])
+
+    assert config["inbounds"][0]["tag"] == "single-in"
+    assert len(config["inbounds"][0]["settings"]["clients"]) == 2
+
+    out_tags = [o["tag"] for o in config["outbounds"]]
+    assert "direct" in out_tags
+    assert "block" in out_tags
+
+    rule = next(r for r in config["routing"]["rules"] if r.get("inboundTag") == ["single-in"])
+    assert rule["outboundTag"] == "direct"
+
+
+def test_parse_x25519_output_standard_labels():
+    output = """
+    Private key: private_key_value_123456
+    Public key: public_key_value_654321
+    """
+    privkey, pubkey = _parse_x25519_output(output)
+    assert privkey == "private_key_value_123456"
+    assert pubkey == "public_key_value_654321"
+
+
+def test_parse_x25519_output_without_colons():
+    output = """
+    Private key private_key_value_123456
+    Public key public_key_value_654321
+    """
+    privkey, pubkey = _parse_x25519_output(output)
+    assert privkey == "private_key_value_123456"
+    assert pubkey == "public_key_value_654321"
+
+
+def test_parse_x25519_output_bare_lines():
+    output = """
+    private_key_value_123456
+    public_key_value_654321
+    """
+    privkey, pubkey = _parse_x25519_output(output)
+    assert privkey == "private_key_value_123456"
+    assert pubkey == "public_key_value_654321"
+
+
+def test_parse_x25519_output_compact_labels_same_line():
+    output = "PrivateKey: private_key_value_123456 PublicKey: public_key_value_654321"
+    privkey, pubkey = _parse_x25519_output(output)
+    assert privkey == "private_key_value_123456"
+    assert pubkey == "public_key_value_654321"
+
+
+def test_derive_public_key_from_private():
+    privkey = "IOQW-Kf3fXSexEcLQQwLYC-k28a0hKAsVwRoyaZFRlk"
+    pubkey = _derive_public_key_from_private(privkey)
+    assert pubkey
+    assert len(pubkey) >= 40

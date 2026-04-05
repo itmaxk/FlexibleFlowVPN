@@ -8,6 +8,8 @@ from fastapi import APIRouter, HTTPException
 from app.models.routing import RoutingRule, RuleCreate, RuleUpdate
 from app.services import server_manager as mgr
 
+
+
 router = APIRouter(prefix="/api/routing", tags=["routing"])
 PRESETS_DIR = Path(__file__).parent.parent / "presets"
 
@@ -58,6 +60,14 @@ def list_presets(profile_id: int | None = None):
             "is_active": mgr.has_active_preset(profile_id, f.stem) if profile_id else False,
         })
     return presets
+
+
+@router.post("/presets/activate-all")
+def activate_all_presets(profile_id: int):
+    """Activate every available preset for a profile."""
+    results = mgr.activate_all_presets(profile_id)
+    total = sum(results.values())
+    return {"ok": True, "rules_created": total, "presets": results}
 
 
 @router.post("/presets/{preset_name}/activate")

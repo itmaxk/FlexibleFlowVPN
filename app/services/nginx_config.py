@@ -60,7 +60,7 @@ def generate_nginx_config(
         certs = get_cert_paths(domain)
         return NGINX_CONFIG_TEMPLATE.format(
             domain=domain,
-            listen_port=xray_port,
+            listen_port=dest_port,
             cert_path=certs["fullchain"],
             key_path=certs["key"],
         )
@@ -99,7 +99,7 @@ def deploy_camouflage(
         ssh.upload_text(_default_page(), "/var/www/camouflage/index.html")
 
     # Generate and upload nginx config
-    nginx_conf = generate_nginx_config(domain, xray_port)
+    nginx_conf = generate_nginx_config(domain, xray_port=xray_port, dest_port=8080)
     ssh.upload_text(nginx_conf, "/etc/nginx/sites-available/camouflage")
     ssh.run("ln -sf /etc/nginx/sites-available/camouflage /etc/nginx/sites-enabled/camouflage")
     ssh.run("rm -f /etc/nginx/sites-enabled/default")

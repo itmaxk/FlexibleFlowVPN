@@ -6,7 +6,7 @@ from pathlib import Path
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 
-from app.api import backup, clients, deploy, health, monitor, profiles, routing, servers, subscription
+from app.api import backup, clients, deploy, health, monitor, profiles, routing, servers, settings, subscription
 from app.database import init_db
 
 STATIC_DIR = Path(__file__).parent / "static"
@@ -30,6 +30,7 @@ app.include_router(subscription.router)
 app.include_router(monitor.router)
 app.include_router(backup.router)
 app.include_router(health.router)
+app.include_router(settings.router)
 
 # Static files (UI)
 if STATIC_DIR.exists():

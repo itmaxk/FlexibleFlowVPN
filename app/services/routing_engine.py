@@ -53,6 +53,13 @@ def compile_routing_rules(rules: list[RoutingRule], has_us: bool = True) -> dict
     # 5. EU rules
     _append_grouped(xray_rules, eu_rules, "eu-proxy")
 
+    # 6. Catch-all: everything else goes to EU (not direct)
+    xray_rules.append({
+        "type": "field",
+        "outboundTag": "eu-proxy",
+        "network": "tcp,udp",
+    })
+
     return {
         "domainStrategy": "IPIfNonMatch",
         "rules": xray_rules,

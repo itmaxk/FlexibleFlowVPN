@@ -13,6 +13,7 @@ class ClientCreate(BaseModel):
 class ClientUpdate(BaseModel):
     name: str | None = None
     enabled: bool | None = None
+    telegram_chat_id: str | None = None
 
 
 class Client(BaseModel):
@@ -22,10 +23,12 @@ class Client(BaseModel):
     vless_uuid: str
     sub_token: str = ""
     enabled: bool = True
+    telegram_chat_id: str = ""
     created_at: str | None = None
 
 
 class ClientConfig(BaseModel):
+    client_id: int
     client_name: str
     vless_link: str
     subscription_url: str = ""

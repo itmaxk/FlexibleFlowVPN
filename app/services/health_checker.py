@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
 
 from app.database import get_db
-from app.models.server import Server, ServerTier
+from app.models.server import Server
 from app.services.crypto import decrypt
 from app.services.ssh_executor import SSHExecutor
 
@@ -47,10 +46,7 @@ def check_server(
     jump: SSHExecutor | None = None,
     auto_heal: bool = True,
 ) -> tuple[bool, str]:
-    """Check if xray is running on a server. Optionally auto-heal.
-
-    Returns (is_healthy, details).
-    """
+    """Check if xray is running on a server. Optionally auto-heal."""
     try:
         ssh = _make_ssh(server, jump=jump)
         with ssh:
@@ -61,12 +57,10 @@ def check_server(
                 _log_health(server.id, "ok")
                 return True, "xray active"
 
-            # xray is down
             if auto_heal:
                 logger.warning("xray down on %s, attempting restart", server.host)
                 restart = ssh.run("systemctl restart xray")
                 if restart.ok:
-                    # Verify
                     check = ssh.run("systemctl is-active xray")
                     if check.stdout.strip() == "active":
                         _log_health(server.id, "ok", "restart", "Auto-restarted successfully")
@@ -74,9 +68,9 @@ def check_server(
 
                 _log_health(server.id, "xray_down", "restart", "Restart failed")
                 return False, "xray down, restart failed"
-            else:
-                _log_health(server.id, "xray_down")
-                return False, "xray not active"
+
+            _log_health(server.id, "xray_down")
+            return False, "xray not active"
 
     except Exception as exc:
         _log_health(server.id, "ssh_unreachable", "none", str(exc))
@@ -84,37 +78,34 @@ def check_server(
 
 
 def check_all_servers(profile_id: int) -> dict[int, tuple[bool, str]]:
-    """Check all servers in a profile. EU/US servers are checked via S1 tunnel.
+    """Check all servers for a profile."""
+    from app.services.server_manager import get_entry_server, get_profile, list_servers
 
-    Returns dict of server_id -> (is_healthy, details).
-    """
-    from app.services.server_manager import list_servers
-
+    profile = get_profile(profile_id)
     servers = list_servers(profile_id)
     results: dict[int, tuple[bool, str]] = {}
 
-    s1 = next((s for s in servers if s.tier == ServerTier.RU), None)
-    if not s1:
+    entry_server = get_entry_server(profile_id, servers)
+    if not profile or not entry_server:
         return results
 
-    # Check S1 directly
-    results[s1.id] = check_server(s1)
+    results[entry_server.id] = check_server(entry_server)
+    if profile.install_mode != "cascade":
+        return results
 
-    # Check others via S1 tunnel
-    if results[s1.id][0]:
-        jump = _make_ssh(s1)
+    if results[entry_server.id][0]:
+        jump = _make_ssh(entry_server)
         jump.connect()
         try:
-            for s in servers:
-                if s.tier != ServerTier.RU:
-                    results[s.id] = check_server(s, jump=jump)
+            for server in servers:
+                if server.id != entry_server.id:
+                    results[server.id] = check_server(server, jump=jump)
         finally:
             jump.close()
     else:
-        # S1 is down — can't check others
-        for s in servers:
-            if s.tier != ServerTier.RU:
-                results[s.id] = (False, "Cannot check: S1 (RU) is unreachable")
+        for server in servers:
+            if server.id != entry_server.id:
+                results[server.id] = (False, "Cannot check: entry server is unreachable")
 
     return results
 

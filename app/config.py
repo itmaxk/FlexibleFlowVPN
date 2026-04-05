@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     host: str = "127.0.0.1"
     port: int = 8000
     debug: bool = False
+    public_base_url: str = ""
     db_path: str = str(DATA_DIR / "vpn_manager.db")
     secret_key_path: str = str(DATA_DIR / ".secret_key")
     manager_password: str = ""

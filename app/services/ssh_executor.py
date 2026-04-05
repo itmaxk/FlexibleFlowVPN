@@ -75,10 +75,22 @@ class SSHExecutor:
         if sock:
             connect_kwargs["sock"] = sock
 
-        if self.key_path and Path(self.key_path).exists():
+        key_path = Path(self.key_path).expanduser() if self.key_path else None
+        if key_path and key_path.exists():
+            self.key_path = str(key_path)
             connect_kwargs["key_filename"] = self.key_path
         elif self.password:
             connect_kwargs["password"] = self.password
+        elif key_path:
+            raise ValueError(
+                f"SSH key file not found: {key_path}. "
+                "Specify an existing local private key path or set an SSH password."
+            )
+        else:
+            raise ValueError(
+                "SSH authentication is not configured. "
+                "Specify an SSH password or a local private key path."
+            )
 
         self._client.connect(**connect_kwargs)
         logger.info("SSH connected to %s:%s", self.host, self.port)

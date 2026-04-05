@@ -8,10 +8,10 @@ import uuid
 from pathlib import Path
 
 from app.database import get_db
-from app.models.client import Client, ClientCreate, StealthSettings
-from app.models.profile import Profile, ProfileCreate, ProfileUpdate
+from app.models.client import Client, ClientCreate, ClientUpdate, StealthSettings
+from app.models.profile import InstallMode, Profile, ProfileCreate, ProfileUpdate
 from app.models.routing import RoutingRule, RuleCreate, RuleUpdate
-from app.models.server import Server, ServerCreate, ServerUpdate
+from app.models.server import Server, ServerCreate, ServerTier, ServerUpdate
 from app.services.crypto import encrypt
 
 
@@ -45,8 +45,8 @@ def create_profile(data: ProfileCreate) -> Profile:
     db = get_db()
     try:
         cur = db.execute(
-            "INSERT INTO profiles (name, description) VALUES (?, ?)",
-            (data.name, data.description),
+            "INSERT INTO profiles (name, description, install_mode) VALUES (?, ?, ?)",
+            (data.name, data.description, data.install_mode.value),
         )
         db.commit()
         # Create default stealth settings
@@ -64,6 +64,8 @@ def update_profile(profile_id: int, data: ProfileUpdate) -> Profile | None:
     db = get_db()
     try:
         fields = {k: v for k, v in data.model_dump(exclude_unset=True).items()}
+        if "install_mode" in fields and fields["install_mode"] is not None:
+            fields["install_mode"] = fields["install_mode"].value
         if not fields:
             return get_profile(profile_id)
         if "is_active" in fields and fields["is_active"]:
@@ -75,6 +77,31 @@ def update_profile(profile_id: int, data: ProfileUpdate) -> Profile | None:
         return get_profile(profile_id)
     finally:
         db.close()
+
+
+def get_install_mode(profile_id: int) -> InstallMode:
+    profile = get_profile(profile_id)
+    if not profile:
+        raise ValueError(f"Profile {profile_id} not found")
+    return profile.install_mode
+
+
+def get_entry_server(profile_id: int, servers: list[Server] | None = None) -> Server | None:
+    profile = get_profile(profile_id)
+    if not profile:
+        return None
+
+    servers = servers if servers is not None else list_servers(profile_id)
+    if not servers:
+        return None
+
+    if profile.install_mode == InstallMode.SINGLE:
+        return next((s for s in servers if s.is_primary), servers[0])
+
+    ru_servers = [s for s in servers if s.tier == ServerTier.RU]
+    if not ru_servers:
+        return None
+    return next((s for s in ru_servers if s.is_primary), ru_servers[0])
 
 
 def delete_profile(profile_id: int) -> bool:
@@ -116,12 +143,12 @@ def create_server(data: ServerCreate) -> Server:
         ssh_pass_enc = encrypt(data.ssh_password) if data.ssh_password else ""
         cur = db.execute(
             """INSERT INTO servers
-               (profile_id, name, tier, host, domain, ssh_port, ssh_user,
+               (profile_id, name, tier, host, domain, payment_url, ssh_port, ssh_user,
                 ssh_key_path, ssh_password_enc, xray_port, xray_chain_port,
                 reality_sni, reality_fp, is_primary, fallback_order, warp_enabled)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (data.profile_id, data.name, data.tier.value, data.host, data.domain,
-             data.ssh_port, data.ssh_user, data.ssh_key_path, ssh_pass_enc,
+             data.payment_url, data.ssh_port, data.ssh_user, data.ssh_key_path, ssh_pass_enc,
              data.xray_port, data.xray_chain_port, data.reality_sni, data.reality_fp,
              int(data.is_primary), data.fallback_order, int(data.warp_enabled)),
         )
@@ -219,6 +246,15 @@ def create_client(data: ClientCreate) -> Client:
         db.close()
 
 
+def get_client(client_id: int) -> Client | None:
+    db = get_db()
+    try:
+        row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
+        return Client(**_row_to_dict(row)) if row else None
+    finally:
+        db.close()
+
+
 def delete_client(client_id: int) -> bool:
     db = get_db()
     try:
@@ -234,6 +270,23 @@ def toggle_client(client_id: int, enabled: bool) -> None:
     try:
         db.execute("UPDATE clients SET enabled=? WHERE id=?", (int(enabled), client_id))
         db.commit()
+    finally:
+        db.close()
+
+
+def update_client(client_id: int, data: ClientUpdate) -> Client | None:
+    db = get_db()
+    try:
+        fields = {k: v for k, v in data.model_dump().items() if v is not None}
+        if not fields:
+            row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
+            return Client(**_row_to_dict(row)) if row else None
+        sets = ", ".join(f"{k}=?" for k in fields)
+        vals = list(fields.values()) + [client_id]
+        db.execute(f"UPDATE clients SET {sets} WHERE id=?", vals)
+        db.commit()
+        row = db.execute("SELECT * FROM clients WHERE id=?", (client_id,)).fetchone()
+        return Client(**_row_to_dict(row)) if row else None
     finally:
         db.close()
 
@@ -341,13 +394,33 @@ def deactivate_preset(profile_id: int, preset_name: str) -> int:
 
 
 def delete_all_rules(profile_id: int) -> int:
+    """Delete only preset-sourced rules; manual rules are preserved."""
     db = get_db()
     try:
-        cur = db.execute("DELETE FROM routing_rules WHERE profile_id=?", (profile_id,))
+        cur = db.execute(
+            "DELETE FROM routing_rules WHERE profile_id=? AND preset_source != ''",
+            (profile_id,),
+        )
         db.commit()
         return cur.rowcount
     finally:
         db.close()
+
+
+def activate_all_presets(profile_id: int) -> dict[str, int]:
+    """Activate every preset found in the presets directory.
+
+    Returns {preset_name: rules_created}.
+    """
+    presets_dir = Path(__file__).parent.parent / "presets"
+    results: dict[str, int] = {}
+    for f in sorted(presets_dir.glob("*.json")):
+        try:
+            count = activate_preset(profile_id, f.stem)
+            results[f.stem] = count
+        except Exception:
+            results[f.stem] = 0
+    return results
 
 
 def has_active_preset(profile_id: int, preset_name: str) -> bool:

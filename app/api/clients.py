@@ -2,18 +2,14 @@
 
 from __future__ import annotations
 
-import base64
-import io
-
-import qrcode
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
 
+from app.config import settings
 from app.models.client import Client, ClientConfig, ClientCreate, ClientUpdate, StealthSettings
-from app.models.server import ServerTier
 from app.services import server_manager as mgr
-from app.services.vless_parser import build_vless_link
-from app.services.xray_config import generate_client_config
+from app.services.client_config import build_client_config
+from app.services.settings_manager import get_telegram_settings
+from app.services.telegram_bot import send_client_config
 
 router = APIRouter(prefix="/api/clients", tags=["clients"])
 
@@ -35,6 +31,14 @@ def delete_client(client_id: int):
     return {"ok": True}
 
 
+@router.put("/{client_id}", response_model=Client)
+def update_client(client_id: int, data: ClientUpdate):
+    client = mgr.update_client(client_id, data)
+    if not client:
+        raise HTTPException(404, "Client not found")
+    return client
+
+
 @router.put("/{client_id}/toggle")
 def toggle_client(client_id: int, enabled: bool):
     mgr.toggle_client(client_id, enabled)
@@ -48,43 +52,68 @@ def get_client_configs(profile_id: int):
     servers = mgr.list_servers(profile_id)
     stealth = mgr.get_stealth(profile_id)
 
-    s1 = next((s for s in servers if s.tier == ServerTier.RU), None)
-    if not s1:
-        raise HTTPException(400, "No RU server configured")
-    if not s1.reality_pubkey:
-        raise HTTPException(400, "RU server keys not generated (deploy first)")
+    entry_server = mgr.get_entry_server(profile_id, servers)
+    if not entry_server:
+        raise HTTPException(400, "No entry server configured")
+    if not entry_server.reality_pubkey:
+        raise HTTPException(400, "Entry server keys not generated (deploy first)")
+
+    if entry_server.domain:
+        base_url = f"https://{entry_server.domain}".rstrip("/")
+    else:
+        base_url = settings.public_base_url.rstrip("/")
 
     configs = []
     for client in clients:
         if not client.enabled:
             continue
 
-        vless_link = build_vless_link(
-            uuid=client.vless_uuid,
-            address=s1.domain or s1.host,
-            port=s1.xray_port,
-            sni=s1.reality_sni,
-            pbk=s1.reality_pubkey,
-            sid=s1.reality_short_id,
-            fp=s1.reality_fp,
-            fragment=client.name,
-        )
-
-        qr_b64 = _generate_qr_base64(vless_link)
-
-        xray_json = generate_client_config(s1, client.vless_uuid, stealth)
-
-        sub_url = f"/api/sub/{client.sub_token}" if client.sub_token else ""
-
-        configs.append(ClientConfig(
-            client_name=client.name,
-            vless_link=vless_link,
-            subscription_url=sub_url,
-            qr_code_base64=qr_b64,
-            xray_client_json=xray_json,
+        configs.append(build_client_config(
+            client=client,
+            s1=entry_server,
+            stealth=stealth,
+            base_url=base_url,
         ))
 
     return configs
+
+
+@router.post("/{client_id}/send-telegram")
+def send_client_to_telegram(client_id: int):
+    client = mgr.get_client(client_id)
+    if not client:
+        raise HTTPException(404, "Client not found")
+    if not client.enabled:
+        raise HTTPException(400, "Client is disabled")
+
+    telegram_settings = get_telegram_settings()
+    chat_id = client.telegram_chat_id or telegram_settings.chat_id
+    if not telegram_settings.bot_token or not chat_id:
+        raise HTTPException(400, "Telegram bot token or chat ID is not configured")
+
+    profile_id = client.profile_id
+    servers = mgr.list_servers(profile_id)
+    stealth = mgr.get_stealth(profile_id)
+    entry_server = mgr.get_entry_server(profile_id, servers)
+    if not entry_server:
+        raise HTTPException(400, "No entry server configured")
+    if not entry_server.reality_pubkey:
+        raise HTTPException(400, "Entry server keys not generated (deploy first)")
+
+    if entry_server.domain:
+        base_url = f"https://{entry_server.domain}".rstrip("/")
+    else:
+        base_url = settings.public_base_url.rstrip("/")
+
+    client_config = build_client_config(
+        client=client,
+        s1=entry_server,
+        stealth=stealth,
+        base_url=base_url,
+    )
+    if not send_client_config(profile_id, client_config, chat_id=chat_id):
+        raise HTTPException(400, "Failed to send client config to Telegram")
+    return {"ok": True}
 
 
 @router.get("/stealth", response_model=StealthSettings)
@@ -95,14 +124,3 @@ def get_stealth(profile_id: int):
 @router.put("/stealth", response_model=StealthSettings)
 def update_stealth(profile_id: int, data: dict):
     return mgr.update_stealth(profile_id, data)
-
-
-def _generate_qr_base64(text: str) -> str:
-    """Generate QR code as base64 PNG."""
-    qr = qrcode.QRCode(version=1, box_size=6, border=2)
-    qr.add_data(text)
-    qr.make(fit=True)
-    img = qr.make_image(fill_color="black", back_color="white")
-    buf = io.BytesIO()
-    img.save(buf, format="PNG")
-    return base64.b64encode(buf.getvalue()).decode()

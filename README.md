@@ -132,6 +132,7 @@ python run.py
 | `VPN_HOST` | `127.0.0.1` | Адрес для привязки сервера |
 | `VPN_PORT` | `8000` | Порт сервера |
 | `VPN_DEBUG` | `false` | Режим отладки (hot reload) |
+| `VPN_PUBLIC_BASE_URL` | — | Внешний базовый URL панели, например `https://vpn.example.com` |
 | `VPN_MANAGER_PASSWORD` | — | Пароль для доступа к панели |
 | `VPN_TELEGRAM_BOT_TOKEN` | — | Токен Telegram-бота |
 | `VPN_TELEGRAM_CHAT_ID` | — | Chat ID для уведомлений |

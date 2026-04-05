@@ -12,6 +12,7 @@ CREATE TABLE IF NOT EXISTS profiles (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
     description TEXT DEFAULT '',
+    install_mode TEXT NOT NULL DEFAULT 'cascade' CHECK(install_mode IN ('cascade','single')),
     is_active INTEGER DEFAULT 0,
     created_at TEXT DEFAULT (datetime('now')),
     updated_at TEXT DEFAULT (datetime('now'))
@@ -24,6 +25,7 @@ CREATE TABLE IF NOT EXISTS servers (
     tier TEXT NOT NULL CHECK(tier IN ('ru','eu','us')),
     host TEXT NOT NULL,
     domain TEXT DEFAULT '',
+    payment_url TEXT DEFAULT '',
     ssh_port INTEGER DEFAULT 22,
     ssh_user TEXT DEFAULT 'root',
     ssh_key_path TEXT DEFAULT '',
@@ -113,6 +115,12 @@ CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS telegram_contacts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    chat_id TEXT NOT NULL
+);
 """
 
 
@@ -123,6 +131,7 @@ def get_db() -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
+    _ensure_schema_updates(conn)
     return conn
 
 
@@ -131,6 +140,30 @@ def init_db() -> None:
     conn = get_db()
     try:
         conn.executescript(SCHEMA)
+        _ensure_schema_updates(conn)
         conn.commit()
     finally:
         conn.close()
+
+
+def _ensure_schema_updates(conn: sqlite3.Connection) -> None:
+    """Apply lightweight additive schema updates for existing databases."""
+    profile_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(profiles)").fetchall()
+    }
+    if "install_mode" not in profile_columns:
+        conn.execute(
+            "ALTER TABLE profiles ADD COLUMN install_mode TEXT NOT NULL DEFAULT 'cascade'"
+        )
+
+    server_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(servers)").fetchall()
+    }
+    if "payment_url" not in server_columns:
+        conn.execute("ALTER TABLE servers ADD COLUMN payment_url TEXT DEFAULT ''")
+
+    client_columns = {
+        row["name"] for row in conn.execute("PRAGMA table_info(clients)").fetchall()
+    }
+    if "telegram_chat_id" not in client_columns:
+        conn.execute("ALTER TABLE clients ADD COLUMN telegram_chat_id TEXT DEFAULT ''")

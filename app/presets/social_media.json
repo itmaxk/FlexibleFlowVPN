@@ -1,6 +1,6 @@
 {
   "name": "Social Media",
-  "description": "Twitter/X, Instagram, Facebook and other social networks",
+  "description": "Twitter/X, Instagram, Facebook, YouTube and other social networks",
   "default_target": "eu",
   "rules": [
     {"type": "domain", "value": "twitter.com"},
@@ -17,6 +17,11 @@
     {"type": "domain", "value": "whatsapp.com"},
     {"type": "domain", "value": "signal.org"},
     {"type": "domain", "value": "telegram.org"},
-    {"type": "domain", "value": "t.me"}
+    {"type": "domain", "value": "t.me"},
+    {"type": "domain", "value": "youtube.com"},
+    {"type": "domain", "value": "youtu.be"},
+    {"type": "domain", "value": "ytimg.com"},
+    {"type": "domain", "value": "googlevideo.com"},
+    {"type": "domain", "value": "yt3.ggpht.com"}
   ]
 }

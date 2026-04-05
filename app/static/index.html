@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cascade VPN Manager</title>
+<title>Flexible Flow VPN Manager</title>
 <link rel="icon" href="/favicon.ico" sizes="any">
 <link rel="stylesheet" href="/style.css">
 <script src="/app.js" defer></script>
@@ -13,9 +13,9 @@
 
 <!-- Header -->
 <div class="header">
-  <h1>Cascade VPN</h1>
+  <h1>Flexible Flow VPN</h1>
   <div class="header-profile-group">
-    <select id="profile-select" x-model="activeProfileId" @change="loadProfile()">
+    <select id="profile-select" x-model="activeProfileId" @change="changeActiveProfile()">
       <option value="">-- Профиль --</option>
       <template x-for="p in profiles" :key="p.id">
         <option :value="p.id" x-text="p.name"></option>
@@ -23,16 +23,13 @@
     </select>
     <button id="new-profile-btn" class="btn btn-sm btn-outline" @click="openNewProfile()">+ Профиль</button>
   </div>
-  <div class="spacer"></div>
-  <button class="btn btn-primary" @click="deployAll()" :disabled="!activeProfileId">
-    Переустановить всё
-  </button>
 </div>
 
 <!-- Tabs -->
 <div class="tabs">
   <div class="tab" :class="tab==='servers'&&'active'" @click="tab='servers'">Серверы</div>
   <div class="tab" :class="tab==='routing'&&'active'" @click="tab='routing'">Маршрутизация</div>
+  <div class="tab" :class="tab==='adblock'&&'active'" @click="tab='adblock'">AdBlock</div>
   <div class="tab" :class="tab==='stealth'&&'active'" @click="tab='stealth'">Маскировка</div>
   <div class="tab" :class="tab==='clients'&&'active'" @click="tab='clients'">Клиенты</div>
   <div class="tab" :class="tab==='deploy'&&'active'" @click="tab='deploy'">Деплой</div>
@@ -46,10 +43,11 @@
 <div x-show="tab==='servers'" x-cloak>
   <div class="flex items-center gap-4 mb-4">
     <h2>Серверы</h2>
-    <button class="btn btn-sm btn-primary" @click="showServerForm=true">+ Добавить</button>
+    <button class="btn btn-sm btn-primary" @click="openNewServer()" :disabled="isSingleMode() && servers.length > 0">+ Добавить</button>
+    <button class="btn btn-sm btn-deploy" @click="deployAll()" :disabled="!activeProfileId">Деплой</button>
   </div>
   <div class="card-row">
-    <template x-for="tier in ['ru','eu','us']" :key="tier">
+    <template x-for="tier in visibleTiers()" :key="tier">
       <div>
         <h3 class="mb-2" x-text="tierLabel(tier)"></h3>
         <template x-for="s in serversByTier(tier)" :key="s.id">
@@ -68,6 +66,7 @@
               <div x-show="s.warp_enabled" class="badge badge-blue mt-2">WARP</div>
             </div>
             <div class="btn-group mt-2">
+              <a class="btn btn-sm btn-payment" x-show="s.payment_url" :href="s.payment_url" target="_blank" rel="noopener noreferrer">Оплатить сервер</a>
               <button class="btn btn-sm btn-outline" @click="testSSH(s.id)">Тест SSH</button>
               <button class="btn btn-sm btn-outline" @click="editServer(s)">Изменить</button>
               <button class="btn btn-sm btn-danger" @click="deleteServer(s.id)">Удалить</button>
@@ -86,11 +85,44 @@
 <div x-show="tab==='routing'" x-cloak>
   <div class="flex items-center gap-4 mb-4">
     <h2>Правила маршрутизации</h2>
-    <button class="btn btn-sm btn-primary" @click="showRuleForm=true">+ Добавить</button>
-    <button class="btn btn-sm btn-danger" @click="clearAllRules()" :disabled="!activeProfileId || rules.length===0">Очистить всё</button>
+    <button class="btn btn-sm btn-primary" @click="showRuleForm=true" :disabled="isSingleMode()">+ Добавить</button>
+    <button class="btn btn-sm btn-success" @click="activateAllPresets()" :disabled="!activeProfileId || isSingleMode()">Применить все пресеты</button>
+    <button class="btn btn-sm btn-danger" @click="clearAllRules()" :disabled="!activeProfileId || isSingleMode()"
+            title="Удаляет только правила из пресетов. Ручные правила сохраняются.">Очистить пресеты</button>
+    <button class="btn btn-sm btn-deploy" @click="applyRouting()" :disabled="!activeProfileId || applyRoutingLoading">
+      <span x-show="!applyRoutingLoading">Применить правила</span>
+      <span x-show="applyRoutingLoading">Применяем...</span>
+    </button>
+  </div>
+  <!-- Apply routing status -->
+  <div x-show="routingPushState.status && routingPushState.status !== 'idle'" class="card mb-4"
+       :style="routingPushState.status==='error' ? 'border-left:3px solid #ef4444' : routingPushState.status==='ok' ? 'border-left:3px solid #22c55e' : 'border-left:3px solid #eab308'">
+    <div class="flex items-center gap-2 mb-2">
+      <span class="badge"
+            :class="routingPushState.status==='ok'?'badge-green':routingPushState.status==='running'?'badge-yellow':'badge-red'"
+            x-text="routingPushState.status==='ok'?'Применено':routingPushState.status==='running'?'Применяется...':'Ошибка'"></span>
+      <span class="text-muted text-sm" x-show="routingPushState.finished_at"
+            x-text="new Date(routingPushState.finished_at).toLocaleTimeString()"></span>
+    </div>
+    <!-- Per-server results -->
+    <template x-if="routingPushState.results">
+      <div>
+        <template x-for="[server, msg] in Object.entries(routingPushState.results)" :key="server">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-sm mono" x-text="server"></span>
+            <span class="badge" :class="msg==='ok'?'badge-green':'badge-red'" x-text="msg==='ok'?'OK':'ERR'"></span>
+            <span x-show="msg !== 'ok'" class="text-sm text-muted" x-text="msg.replace('error: ','')"></span>
+          </div>
+        </template>
+      </div>
+    </template>
+    <div x-show="routingPushState.error" class="text-sm text-muted mt-1" x-text="routingPushState.error"></div>
+  </div>
+  <div class="card mb-4" x-show="isSingleMode()">
+    <div class="text-sm text-muted">В одиночном режиме правила маршрутизации не применяются: весь трафик идет через один сервер.</div>
   </div>
   <!-- Presets -->
-  <div class="card mb-4">
+  <div class="card mb-4" x-show="!isSingleMode()">
     <h3>Пресеты</h3>
     <div class="btn-group mt-2">
       <template x-for="pr in presets" :key="pr.name">
@@ -122,47 +154,135 @@
   </div>
 </div>
 
+<!-- ═══ ADBLOCK ═══ -->
+<div x-show="tab==='adblock'" x-cloak>
+  <div class="flex items-center gap-4 mb-4">
+    <h2>AdBlock</h2>
+    <button class="btn btn-sm btn-deploy" @click="applyRouting()" :disabled="!activeProfileId || applyRoutingLoading">
+      <span x-show="!applyRoutingLoading">Применить правила</span>
+      <span x-show="applyRoutingLoading">Применяем...</span>
+    </button>
+  </div>
+
+  <!-- Статус применения (общий routingPushState) -->
+  <div x-show="routingPushState.status && routingPushState.status !== 'idle'" class="card mb-4"
+       :style="routingPushState.status==='error' ? 'border-left:3px solid #ef4444' : routingPushState.status==='ok' ? 'border-left:3px solid #22c55e' : 'border-left:3px solid #eab308'">
+    <div class="flex items-center gap-2 mb-2">
+      <span class="badge"
+            :class="routingPushState.status==='ok'?'badge-green':routingPushState.status==='running'?'badge-yellow':'badge-red'"
+            x-text="routingPushState.status==='ok'?'Применено':routingPushState.status==='running'?'Применяется...':'Ошибка'"></span>
+      <span class="text-muted text-sm" x-show="routingPushState.finished_at"
+            x-text="new Date(routingPushState.finished_at).toLocaleTimeString()"></span>
+    </div>
+    <template x-if="routingPushState.results">
+      <div>
+        <template x-for="[server, msg] in Object.entries(routingPushState.results)" :key="server">
+          <div class="flex items-center gap-2 mb-2">
+            <span class="text-sm mono" x-text="server"></span>
+            <span class="badge" :class="msg==='ok'?'badge-green':'badge-red'" x-text="msg==='ok'?'OK':'ERR'"></span>
+            <span x-show="msg !== 'ok'" class="text-sm text-muted" x-text="msg.replace('error: ','')"></span>
+          </div>
+        </template>
+      </div>
+    </template>
+  </div>
+
+  <div class="card mb-4" x-show="isSingleMode()">
+    <div class="text-sm text-muted">В одиночном режиме блокировка недоступна.</div>
+  </div>
+
+  <!-- Пресет: категориальная блокировка -->
+  <div class="card mb-4" x-show="!isSingleMode()">
+    <div class="flex items-center gap-4 mb-2">
+      <h3 style="margin-bottom:0">Блокировка рекламы</h3>
+      <label class="toggle">
+        <input type="checkbox" :checked="isPresetActive('adblock')" @change="toggleAdblock()">
+        <span class="slider"></span>
+      </label>
+      <span class="badge" :class="isPresetActive('adblock') ? 'badge-green' : 'badge-red'"
+            x-text="isPresetActive('adblock') ? 'Включён' : 'Выключен'"></span>
+    </div>
+    <p class="text-sm text-muted" style="margin:0">
+      Блокирует рекламу и трекеры через <span class="mono">geosite:category-ads-all</span>
+      (EasyList, AdGuard, Peter Lowe). Трафик отправляется в blackhole.
+    </p>
+  </div>
+
+  <!-- Кастомные домены -->
+  <div class="card" x-show="!isSingleMode()">
+    <div class="flex items-center gap-4 mb-3">
+      <h3 style="margin-bottom:0">Дополнительные домены</h3>
+      <button class="btn btn-sm btn-primary" @click="showAdblockForm=!showAdblockForm">+ Добавить</button>
+    </div>
+    <div x-show="showAdblockForm" class="flex items-center gap-2 mb-3">
+      <input x-model="adblockForm.value" placeholder="ads.example.com"
+             style="max-width:280px" @keydown.enter.prevent="addBlockDomain()">
+      <button class="btn btn-sm btn-danger" @click="addBlockDomain()" :disabled="!adblockForm.value.trim()">Заблокировать</button>
+      <button class="btn btn-sm btn-outline" @click="showAdblockForm=false; adblockForm.value=''">Отмена</button>
+    </div>
+    <template x-if="rules.filter(r => r.target === 'block' && r.preset_source === '').length === 0">
+      <div class="text-sm text-muted">Нет пользовательских правил.</div>
+    </template>
+    <template x-for="r in rules.filter(r => r.target === 'block' && r.preset_source === '')" :key="r.id">
+      <div class="flex items-center gap-2 mb-2">
+        <span class="badge badge-red">block</span>
+        <span class="mono text-sm" x-text="r.value"></span>
+        <button class="btn btn-sm btn-danger" @click="deleteRule(r.id)">X</button>
+      </div>
+    </template>
+  </div>
+</div>
+
 <!-- ═══ STEALTH ═══ -->
 <div x-show="tab==='stealth'" x-cloak>
   <h2 class="mb-4">Настройки маскировки</h2>
-  <div class="card-row">
+
+  <h3 class="mb-3">Клиентские</h3>
+  <p class="text-sm text-muted mb-4">Применяются в клиентском конфиге xray. После изменения — обновить ссылки на вкладке Клиенты и раздать конфиги заново.</p>
+  <div class="card-row mb-4">
     <div class="card">
       <h3>TLS Fragment</h3>
+      <p class="text-sm text-muted mb-3">Разбивает TLS ClientHello на фрагменты — DPI не может определить SNI и заблокировать соединение. Применяется в клиентском конфиге xray.</p>
       <label class="toggle"><input type="checkbox" x-model="stealth.fragment_enabled" @change="saveStealth()"><span class="slider"></span></label>
       <div x-show="stealth.fragment_enabled" class="mt-2">
-        <label>Length</label><input x-model="stealth.fragment_length" @change="saveStealth()">
-        <label>Interval</label><input x-model="stealth.fragment_interval" @change="saveStealth()">
+        <label>Размер фрагментов (байт)</label><input x-model="stealth.fragment_length" @change="saveStealth()" placeholder="100-200">
+        <label>Интервал (мс)</label><input x-model="stealth.fragment_interval" @change="saveStealth()" placeholder="10-20">
       </div>
     </div>
     <div class="card">
-      <h3>MUX</h3>
+      <h3>MUX — мультиплексирование</h3>
+      <p class="text-sm text-muted mb-3">Объединяет несколько TCP-соединений в одно. Снижает задержку при открытии новых вкладок, уменьшает количество handshake. Применяется в клиентском конфиге xray.</p>
       <label class="toggle"><input type="checkbox" x-model="stealth.mux_enabled" @change="saveStealth()"><span class="slider"></span></label>
       <div x-show="stealth.mux_enabled" class="mt-2">
-        <label>Concurrency</label><input type="number" x-model.number="stealth.mux_concurrency" @change="saveStealth()">
+        <label>Параллельных потоков</label><input type="number" x-model.number="stealth.mux_concurrency" @change="saveStealth()">
       </div>
     </div>
     <div class="card">
       <h3>DNS-over-HTTPS</h3>
+      <p class="text-sm text-muted mb-3">Шифрует DNS-запросы — провайдер не видит какие домены вы запрашиваете. Защищает от DNS-спуфинга и блокировок по DNS. Применяется в клиентском конфиге xray.</p>
       <label class="toggle"><input type="checkbox" x-model="stealth.doh_enabled" @change="saveStealth()"><span class="slider"></span></label>
       <div x-show="stealth.doh_enabled" class="mt-2">
-        <label>Provider</label><input x-model="stealth.doh_provider" @change="saveStealth()">
+        <label>DoH-провайдер (URL)</label><input x-model="stealth.doh_provider" @change="saveStealth()" placeholder="https://dns.google/dns-query">
       </div>
     </div>
     <div class="card">
-      <h3>Padding</h3>
-      <label class="toggle"><input type="checkbox" x-model="stealth.padding_enabled" @change="saveStealth()"><span class="slider"></span></label>
+      <h3>SNI ротация</h3>
+      <p class="text-sm text-muted mb-3">При каждом скачивании клиентского конфига случайно выбирается один SNI из списка. Все SNI из списка автоматически добавляются в <span class="mono">serverNames</span> на S1 — требует редеплоя сервера после изменения.</p>
+      <textarea rows="3" x-model="stealth.sni_list" @change="saveStealth()" placeholder="google.com,microsoft.com"></textarea>
     </div>
+  </div>
+
+  <h3 class="mb-3 mt-4">Серверные</h3>
+  <p class="text-sm text-muted mb-4">Применяются при деплое серверов. После изменения — запустить повторный деплой.</p>
+  <div class="card-row">
     <div class="card">
       <h3>Камуфляж-сайт</h3>
+      <p class="text-sm text-muted mb-3">Шаблон сайта, который nginx показывает при обычном HTTP/HTTPS-запросе к серверу. Маскирует VPN-сервер под реальный сайт.</p>
       <select x-model="stealth.camouflage_template" @change="saveStealth()">
         <option value="blog">Блог</option>
         <option value="business">Визитка</option>
         <option value="landing">Лендинг</option>
       </select>
-    </div>
-    <div class="card">
-      <h3>SNI ротация</h3>
-      <textarea rows="3" x-model="stealth.sni_list" @change="saveStealth()" placeholder="google.com,microsoft.com"></textarea>
     </div>
   </div>
 </div>
@@ -181,8 +301,8 @@
       <div class="copy-text mono" @click="copyText(cc.vless_link)" x-text="cc.vless_link"></div>
       <div x-show="cc.subscription_url" class="mt-2">
         <label>Subscription URL</label>
-        <div class="copy-text mono" @click="copyText(location.origin + cc.subscription_url)"
-             x-text="location.origin + cc.subscription_url"></div>
+        <div class="copy-text mono" @click="copyText(cc.subscription_url)"
+             x-text="cc.subscription_url"></div>
       </div>
       <div class="mt-2 flex gap-4 items-center">
         <div class="qr-container" x-show="cc.qr_code_base64">
@@ -190,6 +310,21 @@
         </div>
         <div>
           <button class="btn btn-sm btn-outline" @click="downloadConfig(cc)">Скачать конфиг</button>
+          <div class="mt-2 flex items-center gap-2" x-data="{get client(){ return clients.find(c=>c.id===cc.client_id)||{} }}">
+            <select style="max-width:160px"
+                    :value="client.telegram_chat_id"
+                    @change="updateClientTelegram(client, $event.target.value)">
+              <option value="">— Telegram —</option>
+              <template x-for="tc in telegramContacts" :key="tc.id">
+                <option :value="tc.chat_id" x-text="tc.name"></option>
+              </template>
+            </select>
+            <button class="btn btn-sm btn-outline"
+                    @click="sendClientToTelegram(cc)"
+                    :disabled="!client.telegram_chat_id && !telegramSettings.chat_id">
+              Отправить
+            </button>
+          </div>
         </div>
       </div>
     </div>
@@ -200,7 +335,6 @@
 <div x-show="tab==='deploy'" x-cloak>
   <div class="flex items-center gap-4 mb-4">
     <h2>Деплой</h2>
-    <button class="btn btn-primary" @click="deployAll()">Переустановить всё</button>
     <button class="btn btn-outline" @click="loadDeployStatus()">Обновить статус</button>
   </div>
   <div class="card" x-show="deployStatus.deploy">
@@ -215,6 +349,11 @@
           <span x-text="step.status==='success'?'V':step.status==='error'?'X':step.status==='running'?'...':'?'"></span>
         </div>
         <div>
+          <div class="text-sm text-muted" x-show="step.server_name">
+            <span x-text="step.server_name"></span>
+            <span x-show="step.server_tier" x-text="' (' + String(step.server_tier).toUpperCase() + ')'"></span>
+            <span x-show="step.started_at" x-text="' • ' + step.started_at"></span>
+          </div>
           <div x-text="step.step_name"></div>
           <div class="text-sm text-muted" x-text="step.message" x-show="step.message"></div>
         </div>
@@ -229,19 +368,102 @@
   <div class="flex items-center gap-4 mb-4">
     <h2>Мониторинг</h2>
     <button class="btn btn-sm btn-outline" @click="loadMonitorStats()">Обновить</button>
+    <button class="btn btn-sm btn-primary" @click="runTrafficCheck()" :disabled="!activeProfileId || trafficCheckLoading">
+      <span x-show="!trafficCheckLoading">Проверить трафик</span>
+      <span x-show="trafficCheckLoading">Проверка...</span>
+    </button>
   </div>
   <div class="card-row">
     <template x-for="(info, sid) in monitorStats" :key="sid">
       <div class="card">
-        <h3 x-text="info.server || 'Server ' + sid"></h3>
+        <div class="flex items-center gap-2 mb-2">
+          <h3 x-text="info.server || 'Server ' + sid"></h3>
+          <span class="badge" :class="monitorStatusClass(info.vpn)"
+                x-text="info.vpn?.running ? 'VPN running' : info.vpn?.installed ? 'VPN stopped' : 'VPN not installed'"></span>
+        </div>
+        <div class="text-sm text-muted mb-2" x-show="info.tier">
+          Tier: <span x-text="String(info.tier).toUpperCase()"></span>
+        </div>
         <div class="text-sm" x-show="info.system">
           <div>Uptime: <span x-text="info.system?.uptime"></span></div>
           <div>CPU: <span x-text="info.system?.cpu_percent"></span>%</div>
           <div>RAM: <span x-text="info.system?.memory_percent"></span>%</div>
         </div>
+        <div class="text-sm mt-2" x-show="info.vpn">
+          <div>Status: <span x-text="info.vpn?.status_text || 'unknown'"></span></div>
+          <div>Traffic in: <span x-text="formatTraffic(info.vpn?.traffic?.downlink)"></span></div>
+          <div>Traffic out: <span x-text="formatTraffic(info.vpn?.traffic?.uplink)"></span></div>
+          <div>Total traffic: <span x-text="formatTraffic(info.vpn?.traffic?.total)"></span></div>
+        </div>
+        <div class="text-sm text-muted mt-2" x-show="info.vpn?.errors?.length">
+          <div><strong>Errors:</strong></div>
+          <template x-for="(line, idx) in info.vpn.errors" :key="idx">
+            <div x-text="line"></div>
+          </template>
+        </div>
         <div class="text-sm text-muted mt-2" x-show="info.error" x-text="info.error"></div>
       </div>
     </template>
+  </div>
+
+  <!-- Traffic check results -->
+  <div x-show="trafficCheck" class="card mt-4">
+    <h3 class="mb-3">Проверка маршрутизации трафика</h3>
+
+    <!-- Manual domain check -->
+    <div class="flex items-center gap-2 mb-4">
+      <input x-model="domainCheckInput" placeholder="example.com" style="max-width:240px"
+             @keydown.enter.prevent="checkSingleDomain()">
+      <button class="btn btn-sm btn-outline" @click="checkSingleDomain()" :disabled="domainCheckLoading || !domainCheckInput.trim()">
+        <span x-show="!domainCheckLoading">Проверить домен</span>
+        <span x-show="domainCheckLoading">...</span>
+      </button>
+    </div>
+    <div x-show="domainCheckResult" class="mb-4 text-sm">
+      <span class="mono" x-text="domainCheckResult?.domain"></span>
+      <span class="ml-2">
+        <span class="badge" :class="tierBadge(domainCheckResult?.target)" x-text="domainCheckResult?.target?.toUpperCase()"></span>
+      </span>
+      <span class="text-muted ml-2" x-text="domainCheckResult?.matched_rule ? '(' + domainCheckResult.matched_rule + ')' : '(нет правила)'"></span>
+      <span class="mono text-muted ml-2" x-show="domainCheckResult?.exit_ip" x-text="'→ ' + domainCheckResult.exit_ip"></span>
+    </div>
+
+    <!-- Exit IPs per tier -->
+    <div class="flex gap-4 mb-3" x-show="trafficCheck?.is_cascade">
+      <template x-for="tier in ['ru','eu','us']" :key="tier">
+        <div class="text-sm">
+          <span class="badge" :class="{'badge-green': tier==='ru', 'badge-blue': tier==='eu', 'badge-yellow': tier==='us'}"
+                x-text="tier.toUpperCase()"></span>
+          <span class="mono ml-1" x-text="trafficCheck?.exit_ips?.[tier] || '—'"></span>
+        </div>
+      </template>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th>Домен</th>
+          <th>Маршрут</th>
+          <th>Правило</th>
+          <th>Exit IP</th>
+        </tr>
+      </thead>
+      <tbody>
+        <template x-for="c in trafficCheck?.checks || []" :key="c.domain">
+          <tr>
+            <td>
+              <span x-text="c.label"></span>
+              <span class="text-muted text-sm ml-1" x-text="'(' + c.domain + ')'"></span>
+            </td>
+            <td>
+              <span class="badge" :class="tierBadge(c.target)" x-text="c.target.toUpperCase()"></span>
+            </td>
+            <td class="text-sm text-muted" x-text="c.matched_rule || '—'"></td>
+            <td class="mono text-sm" x-text="c.exit_ip || '—'"></td>
+          </tr>
+        </template>
+      </tbody>
+    </table>
   </div>
 </div>
 
@@ -260,7 +482,54 @@
       </div>
     </div>
     <div class="card">
+      <h3>Telegram</h3>
+      <label>Bot Token</label><input x-model="telegramSettings.bot_token" placeholder="123456:ABCDEF...">
+      <label>Chat ID</label><input x-model="telegramSettings.chat_id" placeholder="123456789">
+      <div class="text-sm text-muted mb-2">Тестовое сообщение отправляется через входной сервер текущего профиля.</div>
+      <div class="btn-group">
+        <button class="btn btn-sm btn-primary" @click="saveTelegramSettings()">Сохранить</button>
+        <button class="btn btn-sm btn-outline" @click="testTelegram()" :disabled="!activeProfileId">Тест Telegram</button>
+      </div>
+    </div>
+    <div class="card">
+      <div class="flex items-center gap-4 mb-3">
+        <h3 style="margin-bottom:0">Telegram аккаунты</h3>
+        <button class="btn btn-sm btn-primary" @click="showContactForm=!showContactForm">+ Добавить</button>
+      </div>
+      <div x-show="showContactForm" class="flex items-center gap-2 mb-3" style="flex-wrap:wrap">
+        <input x-model="newContact.name" placeholder="Имя (Иван)" style="max-width:160px">
+        <input x-model="newContact.chat_id" placeholder="Chat ID" style="max-width:140px"
+               @keydown.enter.prevent="createTelegramContact()">
+        <button class="btn btn-sm btn-primary" @click="createTelegramContact()"
+                :disabled="!newContact.name.trim() || !newContact.chat_id.trim()">Сохранить</button>
+        <button class="btn btn-sm btn-outline" @click="showContactForm=false; newContact={name:'',chat_id:''}">Отмена</button>
+      </div>
+      <div class="text-sm text-muted mb-3">Chat ID можно узнать через <a href="https://t.me/userinfobot" target="_blank" rel="noopener noreferrer">@userinfobot</a>.</div>
+      <template x-if="telegramContacts.length === 0">
+        <div class="text-sm text-muted">Нет аккаунтов. Добавьте, чтобы назначать клиентам.</div>
+      </template>
+      <template x-for="c in telegramContacts" :key="c.id">
+        <div class="flex items-center gap-2 mb-2">
+          <span class="text-sm" x-text="c.name"></span>
+          <span class="mono text-sm text-muted" x-text="c.chat_id"></span>
+          <button class="btn btn-sm btn-danger" @click="deleteTelegramContact(c.id)">X</button>
+        </div>
+      </template>
+    </div>
+    <div class="card">
       <h3>Управление профилем</h3>
+      <template x-if="currentProfile">
+        <div>
+          <label>Тип установки</label>
+          <select x-model="currentProfile.install_mode">
+            <option value="cascade">Каскадный VPN</option>
+            <option value="single">Одиночный сервер</option>
+          </select>
+          <div class="btn-group mt-2">
+            <button class="btn btn-sm btn-outline" @click="saveProfileMode()">Сохранить тип установки</button>
+          </div>
+        </div>
+      </template>
       <button class="btn btn-sm btn-danger" @click="deleteCurrentProfile()" x-show="activeProfileId">
         Удалить текущий профиль
       </button>
@@ -278,6 +547,11 @@
     <h3>Новый профиль</h3>
     <label>Название</label><input id="new-profile-name" x-model="newProfile.name" placeholder="Основной" @keydown.enter.prevent="createProfile()">
     <label>Описание</label><input id="new-profile-description" x-model="newProfile.description" @keydown.enter.prevent="createProfile()">
+    <label>Тип установки</label>
+    <select x-model="newProfile.install_mode">
+      <option value="cascade">Каскадный VPN</option>
+      <option value="single">Одиночный сервер</option>
+    </select>
     <div class="btn-group mt-2">
       <button id="new-profile-submit" class="btn btn-primary" @click="createProfile()" :disabled="!newProfile.name.trim()">Создать</button>
       <button id="new-profile-cancel" class="btn btn-outline" @click="showNewProfile=false">Отмена</button>
@@ -291,12 +565,18 @@
     <h3 x-text="editingServer?'Изменить сервер':'Добавить сервер'"></h3>
     <label>Имя</label><input x-model="serverForm.name" placeholder="Server EU-1">
     <label>Уровень</label>
-    <select x-model="serverForm.tier"><option value="ru">RU</option><option value="eu">EU</option><option value="us">US</option></select>
+    <select x-model="serverForm.tier">
+      <template x-for="option in serverTierOptions()" :key="option.value">
+        <option :value="option.value" x-text="option.label"></option>
+      </template>
+    </select>
     <label>Host (IP)</label><input x-model="serverForm.host" placeholder="1.2.3.4">
     <label>Домен (опционально)</label><input x-model="serverForm.domain" placeholder="vpn.example.com">
+    <label>Ссылка на оплату (опционально)</label><input x-model="serverForm.payment_url" placeholder="https://provider.example/pay/server-123">
     <label>SSH порт</label><input type="number" x-model.number="serverForm.ssh_port">
     <label>SSH пользователь</label><input x-model="serverForm.ssh_user">
-    <label>SSH ключ (путь)</label><input x-model="serverForm.ssh_key_path" placeholder="/root/.ssh/id_rsa">
+    <label>SSH ключ (локальный путь на этом хосте)</label><input x-model="serverForm.ssh_key_path" placeholder="C:\Users\Admin\.ssh\id_rsa">
+    <div class="text-sm text-muted mb-2">Укажите пароль или путь к приватному ключу на машине, где запущен Flexible Flow VPN Manager.</div>
     <label>SSH пароль</label><input type="password" x-model="serverForm.ssh_password">
     <label>Xray порт</label><input type="number" x-model.number="serverForm.xray_port">
     <label>Reality SNI</label><input x-model="serverForm.reality_sni">
